@@ -70,7 +70,7 @@ class Assistant(private val svc: CallService) : RecognitionListener {
         state = s
         busy = false
         val g = when (s) {
-            S.SLEEP -> grammar(Config.WAKE, "[unk]")
+            S.SLEEP -> grammar(*wakePhrases().toTypedArray(), "[unk]")
             S.CONFIRM -> grammar("yes", "no", Config.BYE, "[unk]")
             S.COMMAND -> {
                 val list = mutableListOf<String>()
@@ -103,6 +103,9 @@ class Assistant(private val svc: CallService) : RecognitionListener {
         speech = null
     }
 
+    private fun wakePhrases(): List<String> =
+        Store.wakeProfile(svc)?.phrases ?: listOf(Config.WAKE)
+
     private fun isWake(t: String) = t.contains("hey") && t.contains("robo")
     private fun isBye(t: String) = t.contains("bye") && t.contains("robo")
 
@@ -122,7 +125,16 @@ class Assistant(private val svc: CallService) : RecognitionListener {
 
         when (state) {
             S.SLEEP -> {
-                if (isWake(t) && confidence(o) >= Store.wakeConf(svc)) {
+                val prof = Store.wakeProfile(svc)
+                val woke = if (prof != null) {
+                    // پروفایل صدای کاربر: عبارت یادگرفته‌شده + آستانه + مدت گفتن
+                    val u = Wake.parse(o)
+                    u != null && u.text in prof.phrases && u.conf >= prof.threshold &&
+                        (u.dur <= 0.0 || (u.dur >= prof.minDur && u.dur <= prof.maxDur))
+                } else {
+                    isWake(t) && confidence(o) >= Store.wakeConf(svc)
+                }
+                if (woke) {
                     busy = true
                     stopListening()
                     svc.speak("Yes sir.") { listenIfActive(S.COMMAND) }

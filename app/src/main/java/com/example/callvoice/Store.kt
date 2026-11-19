@@ -91,4 +91,31 @@ object Store {
     }
 
     fun clearHistory(c: Context) = p(c).edit().remove("events").apply()
+
+    // ---------- پروفایل صدا ----------
+    fun wakeProfile(c: Context): WakeProfile? {
+        val raw = p(c).getString("wakeProfile", null) ?: return null
+        return try {
+            val o = JSONObject(raw)
+            val arr = o.getJSONArray("phrases")
+            val phrases = (0 until arr.length()).map { arr.getString(it) }
+            if (phrases.isEmpty()) return null
+            WakeProfile(
+                phrases, o.getDouble("t"), o.getDouble("minDur"), o.getDouble("maxDur"),
+                o.getString("quality"), o.getInt("matched"), o.getInt("attempts"),
+                o.getInt("falseTriggers"), o.getLong("ts")
+            )
+        } catch (_: Exception) { null }
+    }
+
+    fun setWakeProfile(c: Context, w: WakeProfile) {
+        val o = JSONObject()
+            .put("phrases", JSONArray(w.phrases))
+            .put("t", w.threshold).put("minDur", w.minDur).put("maxDur", w.maxDur)
+            .put("quality", w.quality).put("matched", w.matched).put("attempts", w.attempts)
+            .put("falseTriggers", w.falseTriggers).put("ts", w.ts)
+        p(c).edit().putString("wakeProfile", o.toString()).apply()
+    }
+
+    fun clearWakeProfile(c: Context) = p(c).edit().remove("wakeProfile").apply()
 }

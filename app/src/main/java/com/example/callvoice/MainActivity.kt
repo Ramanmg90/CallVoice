@@ -89,6 +89,8 @@ class MainActivity : Activity() {
     // Settings
     private lateinit var assistantSwitch: Switch
     private lateinit var gadgetSettingsValue: StatusValue
+    private lateinit var trainCard: LinearLayout
+    private var lastProfileTs = -2L
 
     private var pulse1: ObjectAnimator? = null
     private var pulse2: ObjectAnimator? = null
@@ -648,28 +650,11 @@ class MainActivity : Activity() {
             ).apply { setLineSpacing(0f, 1.15f) },
             lp(w = MATCH, top = 14)
         )
-        ast.addView(divider(), lp(w = MATCH, h = 1, top = 16, bottom = 16))
-        ast.addView(txt("Wake word sensitivity", 15f, Palette.TEXT, Fonts.medium))
-        val bar = SeekBar(this).apply {
-            max = 100
-            progress = (((Store.wakeConf(this@MainActivity) - 0.2) / 0.6) * 100).toInt().coerceIn(0, 100)
-            progressTintList = ColorStateList.valueOf(Palette.ACCENT)
-            thumbTintList = ColorStateList.valueOf(Palette.ACCENT)
-            progressBackgroundTintList = ColorStateList.valueOf(Palette.OUTLINE)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                    if (fromUser) Store.setWakeConf(this@MainActivity, 0.2 + (p / 100.0) * 0.6)
-                }
-                override fun onStartTrackingTouch(sb: SeekBar?) {}
-                override fun onStopTrackingTouch(sb: SeekBar?) {}
-            })
-        }
-        ast.addView(bar, lp(w = MATCH, top = 8))
-        val ends = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        ends.addView(txt("Wakes easily", 12f, Palette.TEXT_DIM), lp(w = 0, weight = 1f))
-        ends.addView(txt("Fewer false wakes", 12f, Palette.TEXT_DIM))
-        ast.addView(ends, lp(w = MATCH))
         col.addView(ast, lp(w = MATCH, top = 20))
+
+        // --- voice training (filled by rebuildTrainCard) ---
+        trainCard = card()
+        col.addView(trainCard, lp(w = MATCH, top = 16))
 
         // --- gadget ---
         gadgetSettingsValue = StatusValue(this)
@@ -731,6 +716,96 @@ class MainActivity : Activity() {
         foot.addView(txt("by Roboram", 12f, Palette.TEXT_DIM))
         col.addView(foot, lp(w = MATCH, top = 24))
         return col
+    }
+
+    private fun manualSensitivity(): LinearLayout {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(divider(), lp(w = MATCH, h = 1, top = 16, bottom = 16))
+        box.addView(txt("Manual sensitivity", 15f, Palette.TEXT, Fonts.medium))
+        val bar = SeekBar(this).apply {
+            max = 100
+            progress = (((Store.wakeConf(this@MainActivity) - 0.2) / 0.6) * 100).toInt().coerceIn(0, 100)
+            progressTintList = ColorStateList.valueOf(Palette.ACCENT)
+            thumbTintList = ColorStateList.valueOf(Palette.ACCENT)
+            progressBackgroundTintList = ColorStateList.valueOf(Palette.OUTLINE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) Store.setWakeConf(this@MainActivity, 0.2 + (p / 100.0) * 0.6)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        box.addView(bar, lp(w = MATCH, top = 8))
+        val ends = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        ends.addView(txt("Wakes easily", 12f, Palette.TEXT_DIM), lp(w = 0, weight = 1f))
+        ends.addView(txt("Fewer false wakes", 12f, Palette.TEXT_DIM))
+        box.addView(ends, lp(w = MATCH))
+        return box
+    }
+
+    private fun rebuildTrainCard() {
+        val prof = Store.wakeProfile(this)
+        lastProfileTs = prof?.ts ?: -1L
+        trainCard.removeAllViews()
+
+        val status = StatusValue(this)
+        if (prof == null) status.set(StatusValue.Kind.IDLE, "Default")
+        else status.set(
+            when (prof.quality) {
+                "Good" -> StatusValue.Kind.OK
+                "Fair" -> StatusValue.Kind.WARN
+                else -> StatusValue.Kind.BAD
+            },
+            prof.quality
+        )
+        trainCard.addView(
+            listRow(
+                R.drawable.ic_user, Palette.ACCENT, "My voice profile",
+                if (prof == null) "Not trained yet" else "Trained " + DateUtils.getRelativeTimeSpanString(
+                    prof.ts, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS
+                ),
+                status
+            )
+        )
+
+        val body = if (prof == null)
+            "Say “Hey Robo” a few times so RoboCall learns how you say it and what to ignore. It takes about a minute."
+        else
+            "Heard as ${prof.phrases.joinToString(", ") { "“$it”" }}. " +
+                "Caught ${prof.matched} of ${prof.attempts} times, " +
+                "${prof.falseTriggers} false wake-ups, threshold ${Math.round(prof.threshold * 100)} percent."
+        trainCard.addView(
+            txt(body, 13f, Palette.TEXT_DIM).apply { setLineSpacing(0f, 1.15f) },
+            lp(w = MATCH, top = 14)
+        )
+
+        if (prof == null) trainCard.addView(manualSensitivity(), lp(w = MATCH))
+
+        trainCard.addView(
+            primaryButton(R.drawable.ic_mic, if (prof == null) "Train my voice" else "Train again") {
+                TrainingDialog(this) { refresh(true) }.show()
+            },
+            lp(w = MATCH, top = 16)
+        )
+        if (prof != null) {
+            trainCard.addView(
+                secondaryButton(R.drawable.ic_refresh, "Reset to default", Palette.TEXT_DIM) {
+                    confirm(
+                        "Reset voice profile?",
+                        "RoboCall goes back to the default “Hey Robo” settings.",
+                        "Reset"
+                    ) {
+                        Store.clearWakeProfile(this)
+                        if (CallService.running) {
+                            startService(Intent(this, CallService::class.java).setAction("WAKE_RELOAD"))
+                        }
+                        rebuildTrainCard()
+                    }
+                },
+                lp(w = MATCH, top = 12)
+            )
+        }
     }
 
     private fun linkRow(
@@ -889,6 +964,10 @@ class MainActivity : Activity() {
             assistantSwitch.isChecked = on
             syncing = false
         }
+
+        // voice profile card
+        val profTs = Store.wakeProfile(this)?.ts ?: -1L
+        if (profTs != lastProfileTs) rebuildTrainCard()
 
         // history lists
         val hist = Store.history(this)

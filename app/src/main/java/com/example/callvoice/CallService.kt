@@ -48,6 +48,7 @@ class CallService : Service(), RecognitionListener {
     internal var model: Model? = null
     internal var inCall = false
     internal lateinit var assistant: Assistant
+    internal lateinit var trainer: WakeTrainer
     private var speech: SpeechService? = null
     private lateinit var audio: AudioManager
 
@@ -72,6 +73,7 @@ class CallService : Service(), RecognitionListener {
                         ringing = true
                         acted = false
                         inCall = true
+                        trainer.abortForCall()
                         assistant.pause()
                         // گاهی شماره با broadcast دوم میاد؛ کمی صبر می‌کنیم
                         handler.postDelayed({ announce() }, 600)
@@ -102,6 +104,7 @@ class CallService : Service(), RecognitionListener {
         refreshTile()
         gadget = GadgetClient(this)
         assistant = Assistant(this)
+        trainer = WakeTrainer(this)
         gadget.start()
         startInForeground()
 
@@ -323,6 +326,7 @@ class CallService : Service(), RecognitionListener {
         refreshTile()
         unregisterReceiver(receiver)
         stopListening()
+        trainer.destroy()
         assistant.stop()
         closeBluetoothAudio(true)
         gadget.stop()
@@ -370,6 +374,12 @@ class CallService : Service(), RecognitionListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "RESCAN" -> gadget.rescan()
+            "TRAIN_START" -> if (model != null && !inCall) trainer.start()
+            "TRAIN_CANCEL" -> trainer.cancel()
+            "WAKE_RELOAD" -> if (assistant.enabled && !WakeTrainer.busy) {
+                assistant.pause()
+                assistant.resume()
+            }
             "ASSISTANT_ON" -> if (model != null) assistant.start()
             "ASSISTANT_OFF" -> {
                 assistant.stop()
