@@ -116,6 +116,7 @@ class Assistant(private val svc: CallService) : RecognitionListener {
                     list.add("call my ${it.name}")
                     list.add("call ${it.name}")
                 }
+                list.add(Config.PLAY)
                 list.add(Config.BYE)
                 list.add("[unk]")
                 grammar(*list.toTypedArray())
@@ -180,6 +181,7 @@ class Assistant(private val svc: CallService) : RecognitionListener {
             }
             S.COMMAND -> {
                 if (isBye(t)) { bye(); return }
+                if (t == Config.PLAY) { playMusic(); return }
                 if (!t.contains("call")) return
                 val c = Store.contacts(svc)
                     .sortedByDescending { it.name.length }
@@ -216,6 +218,20 @@ class Assistant(private val svc: CallService) : RecognitionListener {
                     svc.speak("Please say the command once again.") { listenIfActive(S.COMMAND) }
                 }
             }
+        }
+    }
+
+    private fun playMusic() {
+        busy = true
+        stopListening()
+        svc.speak("Playing music.") {
+            // اول SCO بسته می‌شود تا آهنگ با کیفیت کامل شروع شود
+            state = S.SLEEP
+            busy = false
+            suspended = true
+            quietSince = 0L
+            svc.closeBluetoothAudio(true)
+            h.postDelayed({ svc.playMusic() }, 800)
         }
     }
 
