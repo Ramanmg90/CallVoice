@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     companion object {
         private const val REQ_PERMS = 1
         private const val REQ_PICK = 2
+        private const val REQ_SONGS = 3
     }
 
     private val h = Handler(Looper.getMainLooper())
@@ -74,6 +75,12 @@ class MainActivity : Activity() {
     private lateinit var gadgetValue: StatusValue
     private lateinit var recentCard: LinearLayout
     private lateinit var recentList: LinearLayout
+
+    // Music
+    private lateinit var musicNow: TextView
+    private lateinit var musicPlayLabel: TextView
+    private lateinit var musicList: LinearLayout
+    private var musicListOpen = false
 
     // Contacts
     private lateinit var contactsSubtitle: TextView
@@ -339,6 +346,9 @@ class MainActivity : Activity() {
         )
         col.addView(cmds, lp(w = MATCH, top = 20))
 
+        // --- music ---
+        col.addView(buildMusic(), lp(w = MATCH, top = 20))
+
         // --- system check ---
         serviceValue = StatusValue(this)
         permValue = StatusValue(this)
@@ -371,6 +381,140 @@ class MainActivity : Activity() {
         col.addView(recentCard, lp(w = MATCH, top = 20))
 
         return col
+    }
+
+    // ====================================================================
+    // Music
+    // ====================================================================
+    private fun buildMusic(): LinearLayout {
+        val box = card()
+        box.addView(cardTitle("Music", "Plays your songs in random order."))
+        musicNow = txt("", 14f, Palette.TEXT_DIM, Fonts.medium)
+        box.addView(musicNow, lp(w = MATCH, top = 12))
+
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val play = primaryButton(R.drawable.ic_power, "Play") {
+            music(if (MusicPlayer.playing) "MUSIC_PAUSE" else "MUSIC_PLAY")
+        }
+        musicPlayLabel = play.getChildAt(1) as TextView
+        controls.addView(play, lp(w = 0, weight = 1f, end = 5))
+        controls.addView(
+            secondaryButton(R.drawable.ic_chevron_right, "Next") { music("MUSIC_NEXT") },
+            lp(w = 0, weight = 1f, start = 5)
+        )
+        box.addView(controls, lp(w = MATCH, top = 12))
+        box.addView(
+            secondaryButton(R.drawable.ic_plus, "Add songs") { pickSongs() },
+            lp(w = MATCH, top = 10)
+        )
+
+        musicList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        box.addView(musicList, lp(w = MATCH, top = 8))
+        rebuildSongs()
+        return box
+    }
+
+    private fun music(action: String) {
+        if (Playlist.songs(this).isEmpty()) {
+            Toast.makeText(this, "Add some songs first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!hasPerms()) {
+            requestPermissions(perms, REQ_PERMS)
+            return
+        }
+        val i = Intent(this, CallService::class.java).setAction(action)
+        if (CallService.running) startService(i) else startForegroundService(i)
+        h.postDelayed({ refreshMusic() }, 300)
+    }
+
+    private fun pickSongs() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("audio/*")
+            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        startActivityForResult(i, REQ_SONGS)
+    }
+
+    private fun addSongs(data: Intent) {
+        val picked = mutableListOf<Uri>()
+        val clip = data.clipData
+        if (clip != null) for (n in 0 until clip.itemCount) picked.add(clip.getItemAt(n).uri)
+        else data.data?.let { picked.add(it) }
+
+        val list = Playlist.songs(this).toMutableList()
+        for (uri in picked) {
+            if (list.size >= Playlist.MAX) {
+                Toast.makeText(this, "Maximum ${Playlist.MAX} songs", Toast.LENGTH_SHORT).show()
+                break
+            }
+            if (list.any { it.uri == uri.toString() }) continue
+            try {
+                // تا بعد از بستن اپ هم اجازه‌ی خواندن فایل بماند
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                list.add(Song(uri.toString(), songName(uri)))
+            } catch (e: SecurityException) { e.printStackTrace() }
+        }
+        Playlist.save(this, list)
+        musicListOpen = true
+        rebuildSongs()
+    }
+
+    private fun songName(uri: Uri): String = try {
+        contentResolver.query(
+            uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null
+        )?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Song"
+    } catch (e: Exception) { "Song" }
+
+    private fun removeSong(song: Song) {
+        Playlist.save(this, Playlist.songs(this).filter { it.uri != song.uri })
+        try {
+            contentResolver.releasePersistableUriPermission(
+                Uri.parse(song.uri), Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: SecurityException) {}
+        rebuildSongs()
+    }
+
+    private fun rebuildSongs() {
+        musicList.removeAllViews()
+        val songs = Playlist.songs(this)
+        if (songs.isEmpty()) return
+        musicList.addView(
+            txt(if (musicListOpen) "Hide songs" else "Show ${songs.size} songs", 14f, Palette.ACCENT, Fonts.medium).apply {
+                setPadding(0, dp(10), 0, dp(10))
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { musicListOpen = !musicListOpen; rebuildSongs() }
+            }
+        )
+        if (!musicListOpen) return
+        for (s in songs) {
+            val remove = iconView(R.drawable.ic_trash, 20, Palette.TEXT_DIM).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                isClickable = true
+                isFocusable = true
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                contentDescription = "Remove ${s.name}"
+                setOnClickListener { removeSong(s) }
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(txt(s.name, 14f, Palette.TEXT).apply { maxLines = 2 }, lp(w = 0, weight = 1f))
+                addView(remove, LinearLayout.LayoutParams(dp(40), dp(40)))
+            }
+            musicList.addView(row, lp(w = MATCH, top = 4))
+        }
+    }
+
+    private fun refreshMusic() {
+        val running = CallService.running
+        val playing = running && MusicPlayer.playing
+        val now = if (running) MusicPlayer.current else null
+        musicPlayLabel.text = if (playing) "Pause" else "Play"
+        musicNow.text = now ?: "${Playlist.songs(this).size} songs in your list"
     }
 
     // ====================================================================
@@ -467,6 +611,10 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SONGS && resultCode == RESULT_OK && data != null) {
+            addSongs(data)
+            return
+        }
         if (requestCode != REQ_PICK || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         try {
@@ -887,6 +1035,7 @@ class MainActivity : Activity() {
     }
 
     private fun refresh(force: Boolean = false) {
+        refreshMusic()
         val running = CallService.running
         val ready = CallService.modelReady
         val granted = hasPerms()

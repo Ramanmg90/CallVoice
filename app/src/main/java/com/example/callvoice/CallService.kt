@@ -58,6 +58,7 @@ class CallService : Service(), RecognitionListener {
     private var callerLabel: String = "Unknown"
     private var acted = false
     private lateinit var gadget: GadgetClient
+    private lateinit var music: MusicPlayer
     private var scoOn = false
     private var scoReceiver: BroadcastReceiver? = null
     private var savedVoiceVol = -1
@@ -74,6 +75,7 @@ class CallService : Service(), RecognitionListener {
                         ringing = true
                         acted = false
                         inCall = true
+                        music.holdForCall(true)
                         trainer.abortForCall()
                         assistant.pause()
                         // گاهی شماره با broadcast دوم میاد؛ کمی صبر می‌کنیم
@@ -88,10 +90,14 @@ class CallService : Service(), RecognitionListener {
                     gadget.clear()
                     if (state == TelephonyManager.EXTRA_STATE_OFFHOOK) {
                         inCall = true
+                        music.holdForCall(true)
                         assistant.pause()
                     } else {
                         inCall = false
-                        handler.postDelayed({ assistant.resume() }, 1500)
+                        handler.postDelayed({
+                            if (!inCall) music.holdForCall(false)
+                            assistant.resume()
+                        }, 1500)
                     }
                 }
             }
@@ -104,6 +110,7 @@ class CallService : Service(), RecognitionListener {
         running = true
         refreshTile()
         gadget = GadgetClient(this)
+        music = MusicPlayer(this)
         assistant = Assistant(this)
         trainer = WakeTrainer(this)
         gadget.start()
@@ -330,6 +337,7 @@ class CallService : Service(), RecognitionListener {
         stopListening()
         trainer.destroy()
         assistant.stop()
+        music.destroy()
         closeBluetoothAudio(true)
         gadget.stop()
         tts.shutdown()
@@ -347,8 +355,9 @@ class CallService : Service(), RecognitionListener {
 
     internal fun isMusicPlaying(): Boolean = audio.isMusicActive
 
-    // مثل دکمه‌ی Play هدست: آخرین پخش‌کننده ادامه می‌دهد
+    // اگر لیست آهنگ داخل اپ خالی باشد، مثل دکمه‌ی Play هدست: آخرین پخش‌کننده ادامه می‌دهد
     internal fun playMusic() {
+        if (Playlist.songs(this).isNotEmpty()) { music.play(); return }
         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
         audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
     }
@@ -379,6 +388,9 @@ class CallService : Service(), RecognitionListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "RESCAN" -> gadget.rescan()
+            "MUSIC_PLAY" -> music.play()
+            "MUSIC_PAUSE" -> music.pause()
+            "MUSIC_NEXT" -> { music.next(); music.play() }
             "TRAIN_START" -> if (model != null && !inCall) trainer.start()
             "TRAIN_CANCEL" -> trainer.cancel()
             "WAKE_RELOAD" -> if (assistant.enabled && !WakeTrainer.busy) {
