@@ -293,7 +293,8 @@ class CallService : Service(), RecognitionListener {
                     Store.log(this, Store.EV_ANSWERED, callerLabel)
                     tm.acceptRingingCall()
                 }
-                Config.DECLINE_WORDS.any { t.contains(it) } -> {
+                // endCall فقط از اندروید ۹ (API 28) به بعد وجود دارد
+                Build.VERSION.SDK_INT >= 28 && Config.DECLINE_WORDS.any { t.contains(it) } -> {
                     acted = true
                     Store.log(this, Store.EV_REJECTED, callerLabel)
                     @Suppress("DEPRECATION")
@@ -343,10 +344,7 @@ class CallService : Service(), RecognitionListener {
     // ---------- کمک برای دستیار ----------
     internal fun openAudio(cb: () -> Unit) { openBluetoothAudio(cb) }
 
-    internal fun reopenAudio(cb: () -> Unit) {
-        closeBluetoothAudio(true)
-        openBluetoothAudio(cb)
-    }
+    internal fun isMusicPlaying(): Boolean = audio.isMusicActive
 
     internal fun speak(text: String, done: () -> Unit) {
         if (!ttsReady) { done(); return }
