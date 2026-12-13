@@ -26,6 +26,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
+import android.view.KeyEvent
 import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
@@ -345,6 +346,12 @@ class CallService : Service(), RecognitionListener {
     internal fun openAudio(cb: () -> Unit) { openBluetoothAudio(cb) }
 
     internal fun isMusicPlaying(): Boolean = audio.isMusicActive
+
+    // مثل دکمه‌ی Play هدست: آخرین پخش‌کننده ادامه می‌دهد
+    internal fun playMusic() {
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
+        audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY))
+    }
 
     internal fun speak(text: String, done: () -> Unit) {
         if (!ttsReady) { done(); return }
