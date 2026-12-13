@@ -2,6 +2,7 @@ package com.example.callvoice
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import org.json.JSONObject
 import org.vosk.Recognizer
 import org.vosk.android.RecognitionListener
@@ -20,7 +21,10 @@ class Assistant(private val svc: CallService) : RecognitionListener {
     @Volatile
     var enabled = false
         private set
-    val holdsAudio: Boolean get() = enabled
+    // وقتی موسیقی پخش می‌شود دستیار متوقف است و SCO بسته می‌ماند
+    private var suspended = false
+    private var quietSince = 0L
+    val holdsAudio: Boolean get() = enabled && !suspended
 
     private var paused = true
     private var busy = false
@@ -29,10 +33,46 @@ class Assistant(private val svc: CallService) : RecognitionListener {
     private var pending: Contact? = null
     private val h = Handler(Looper.getMainLooper())
 
+    private val musicWatch = object : Runnable {
+        override fun run() {
+            if (!enabled || paused) return
+            if (svc.isMusicPlaying()) {
+                quietSince = 0L
+                // وسط گفت‌وگو (مثلاً با صدای مسیریاب) قطع نمی‌کنیم
+                if (!suspended && state == S.SLEEP && !busy) {
+                    suspended = true
+                    stopListening()
+                    svc.closeBluetoothAudio(true)
+                }
+            } else if (suspended) {
+                val now = SystemClock.elapsedRealtime()
+                if (quietSince == 0L) quietSince = now
+                else if (now - quietSince >= Config.MUSIC_QUIET_MS) {
+                    suspended = false
+                    svc.openAudio { listenIfActive(S.SLEEP) }
+                }
+            }
+            h.postDelayed(this, Config.MUSIC_CHECK_MS)
+        }
+    }
+
+    // SCO بسته شروع می‌شود و فقط بعد از چند ثانیه سکوت موسیقی باز می‌شود
+    private fun startWatching() {
+        h.removeCallbacks(musicWatch)
+        paused = false
+        busy = false
+        state = S.SLEEP
+        suspended = true
+        quietSince = 0L
+        stopListening()
+        svc.closeBluetoothAudio(true)
+        h.post(musicWatch)
+    }
+
     fun start() {
         enabled = true
-        paused = false
-        svc.openAudio { listenIfActive(S.SLEEP) }
+        // وسط تماس کاری به صدا نداریم؛ بعد از تماس resume صدا زده می‌شود
+        if (!svc.inCall) startWatching()
     }
 
     fun pause() {
@@ -44,9 +84,7 @@ class Assistant(private val svc: CallService) : RecognitionListener {
     }
 
     fun resume() {
-        if (!enabled) return
-        paused = false
-        svc.reopenAudio { listenIfActive(S.SLEEP) }
+        if (enabled) startWatching()
     }
 
     fun stop() {
@@ -58,7 +96,7 @@ class Assistant(private val svc: CallService) : RecognitionListener {
     }
 
     private fun listenIfActive(s: S) {
-        if (enabled && !paused) listen(s)
+        if (enabled && !paused && !suspended) listen(s)
     }
 
     private fun grammar(vararg phrases: String) =
